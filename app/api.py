@@ -278,3 +278,28 @@ async def remove_from_watchlist(ticker: str):
 @router.get("/health")
 async def health():
     return {"status": "ok", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S")}
+
+
+# ─── Scheduler-Endpunkte ─────────────────────────────────────────────────────
+
+@router.get("/scheduler/status")
+async def scheduler_status():
+    """Gibt den aktuellen Scheduler-Status zurück (Jobs, letzter Lauf, Fehler)."""
+    from app.scheduler import get_status
+    return get_status()
+
+
+@router.post("/scheduler/run-update")
+async def trigger_update(background_tasks: BackgroundTasks):
+    """Löst manuell einen Daten-Update-Job aus."""
+    from app.scheduler import update_data_job
+    background_tasks.add_task(update_data_job)
+    return {"status": "ok", "message": "Daten-Update gestartet"}
+
+
+@router.post("/scheduler/run-signals")
+async def trigger_signals(background_tasks: BackgroundTasks):
+    """Löst manuell einen Signal-Check aus (inkl. Telegram-Alert falls nötig)."""
+    from app.scheduler import check_signals_job
+    background_tasks.add_task(check_signals_job)
+    return {"status": "ok", "message": "Signal-Check gestartet"}

@@ -76,6 +76,15 @@ history:
       period: "5y"
       interval: "1wk"
 
+scheduler:
+  enabled: true
+  # Daten-Update: Cache auffrischen (Kurse, Fundamentaldaten)
+  update_interval_minutes: 30
+  # Signal-Check: Scores berechnen + Alerts senden
+  signal_check_interval_minutes: 60
+  # Versatz damit beide Jobs nicht gleichzeitig starten
+  signal_check_offset_minutes: 5
+
 logging:
   level: "INFO"
   file: "logs/dashboard.log"
