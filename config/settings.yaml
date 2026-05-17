@@ -1,0 +1,83 @@
+# Dashboard-Einstellungen
+
+app:
+  title: "Aktien-Dashboard"
+  host: "0.0.0.0"
+  port: 8000
+  debug: false
+
+cache:
+  ttl_price_seconds: 900        # 15 Minuten
+  ttl_fundamentals_seconds: 14400  # 4 Stunden
+  ttl_history_seconds: 3600     # 1 Stunde
+  cache_dir: "data/cache"
+
+data_sources:
+  primary: "yfinance"           # yfinance ist kostenlos und benötigt keinen API-Key
+  # Fallback-Reihenfolge: yfinance → Fehlermarkierung
+  # Optionale Premium-Quellen (erfordern Authentifizierung):
+  # - factset
+  # - morningstar
+  # - sp_global
+
+signals:
+  # Schwellenwerte für Signalklassifikation (Gesamtscore 0-100)
+  thresholds:
+    strong_buy: 72
+    buy: 58
+    watch: 42
+    # Alles darunter: Avoid
+
+  # Mindest-Datenqualität für gültiges Signal (0.0 - 1.0)
+  min_data_quality: 0.35
+
+  # Score-Gewichtungen (müssen zusammen 100 ergeben)
+  weights:
+    fundamental: 25
+    valuation: 25
+    technical: 25
+    risk: 25
+
+  # Alert-Schwelle: Signal-Änderung um X Punkte → Terminal-Benachrichtigung
+  alert_score_delta: 8
+
+  # Nur bei Verbesserung auf dieses Level benachrichtigen
+  alert_on_signals:
+    - "Strong Buy"
+    - "Buy"
+
+risk:
+  # Risikopräferenz: conservative / moderate / aggressive
+  preference: "moderate"
+
+history:
+  # yfinance-Perioden: 1d, 5d, 1mo, 3mo, 6mo, 1y, 2y, 5y, 10y, ytd, max
+  default_period: "1y"
+  chart_intervals:
+    - label: "1T"
+      period: "1d"
+      interval: "5m"
+    - label: "1W"
+      period: "5d"
+      interval: "30m"
+    - label: "1M"
+      period: "1mo"
+      interval: "1h"
+    - label: "3M"
+      period: "3mo"
+      interval: "1d"
+    - label: "6M"
+      period: "6mo"
+      interval: "1d"
+    - label: "1J"
+      period: "1y"
+      interval: "1d"
+    - label: "5J"
+      period: "5y"
+      interval: "1wk"
+
+logging:
+  level: "INFO"
+  file: "logs/dashboard.log"
+  max_bytes: 10485760   # 10 MB
+  backup_count: 3

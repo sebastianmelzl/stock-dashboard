@@ -1,0 +1,301 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<!-- Markt-Snapshot -->
+<section class="market-bar" id="market-bar">
+  <div class="market-inner">
+    <span class="market-label">Markt</span>
+    <div id="market-indices" class="market-indices">
+      <span class="market-loading">Lade Marktdaten …</span>
+    </div>
+    <span id="last-updated" class="last-updated"></span>
+  </div>
+</section>
+
+<!-- Signal-Zusammenfassung -->
+<div class="container">
+  <div class="signal-summary" id="signal-summary">
+    <div class="summary-card card-strong-buy" onclick="filterSignal('Strong Buy')">
+      <div class="summary-count" id="cnt-strong-buy">–</div>
+      <div class="summary-label">⬆ Starker Kauf</div>
+    </div>
+    <div class="summary-card card-buy" onclick="filterSignal('Buy')">
+      <div class="summary-count" id="cnt-buy">–</div>
+      <div class="summary-label">↑ Kaufkandidat</div>
+    </div>
+    <div class="summary-card card-watch" onclick="filterSignal('Watch')">
+      <div class="summary-count" id="cnt-watch">–</div>
+      <div class="summary-label">◎ Beobachten</div>
+    </div>
+    <div class="summary-card card-avoid" onclick="filterSignal('Avoid')">
+      <div class="summary-count" id="cnt-avoid">–</div>
+      <div class="summary-label">↓ Meiden</div>
+    </div>
+    <div class="summary-card card-all active-filter" onclick="filterSignal('all')" id="card-all">
+      <div class="summary-count" id="cnt-all">–</div>
+      <div class="summary-label">◉ Alle</div>
+    </div>
+  </div>
+
+  <!-- Filter-Status -->
+  <div class="filter-bar" id="filter-bar" style="display:none">
+    <span id="filter-label"></span>
+    <button class="filter-reset" onclick="filterSignal('all')">✕ Alle anzeigen</button>
+  </div>
+
+  <!-- Watchlist-Grid -->
+  <div id="stocks-grid" class="stocks-grid">
+    <div class="loading-state">
+      <div class="spinner"></div>
+      <p>Kurse und Signale werden geladen …<br><small>Erster Start dauert ca. 30–60 Sekunden</small></p>
+    </div>
+  </div>
+
+  <!-- Watchlist verwalten -->
+  <div class="watchlist-mgmt">
+    <div class="mgmt-header">
+      <h3>Watchlist verwalten</h3>
+    </div>
+    <div class="mgmt-controls">
+      <input id="add-ticker-input" type="text" placeholder="Ticker eingeben, z. B. MSFT" class="ticker-input" maxlength="10" />
+      <button onclick="addTicker()" class="btn-primary">Hinzufügen</button>
+    </div>
+    <div id="watchlist-entries" class="watchlist-entries"></div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+let allStocks = [];
+let activeFilter = "all";
+
+// ─── Daten laden ─────────────────────────────────────────────────────────────
+async function loadDashboard() {
+  try {
+    const res = await fetch("/api/watchlist");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+
+    allStocks = data.stocks || [];
+    renderMarket(data.market || {});
+    renderSummary(data.signals_summary || {}, allStocks.length);
+    renderStocks(allStocks);
+    renderWatchlistEntries(allStocks);
+
+    const upd = data.updated_at ? new Date(data.updated_at).toLocaleTimeString("de-DE") : "";
+    document.getElementById("last-updated").textContent = upd ? `Stand: ${upd}` : "";
+
+  } catch (e) {
+    document.getElementById("stocks-grid").innerHTML =
+      `<div class="error-state">⚠ Fehler beim Laden: ${e.message}</div>`;
+    showToast("Ladefehler: " + e.message, "error");
+  }
+}
+
+// ─── Markt-Snapshot ──────────────────────────────────────────────────────────
+function renderMarket(market) {
+  const el = document.getElementById("market-indices");
+  if (!market || Object.keys(market).length === 0) {
+    el.innerHTML = `<span class="market-na">Marktdaten nicht verfügbar</span>`;
+    return;
+  }
+  el.innerHTML = Object.entries(market).map(([name, d]) => {
+    const price = d.price !== null ? d.price.toLocaleString("de-DE", {maximumFractionDigits: 2}) : "–";
+    const chg = d.change_pct;
+    const cls = chg === null ? "" : chg >= 0 ? "positive" : "negative";
+    const chgStr = chg === null ? "" : `<span class="${cls}">${fmtPct(chg)}</span>`;
+    return `<div class="market-item">
+      <span class="market-name">${name}</span>
+      <span class="market-price">${price}</span>
+      ${chgStr}
+    </div>`;
+  }).join("");
+}
+
+// ─── Signal-Zusammenfassung ──────────────────────────────────────────────────
+function renderSummary(summary, total) {
+  document.getElementById("cnt-strong-buy").textContent = summary["Strong Buy"] ?? 0;
+  document.getElementById("cnt-buy").textContent = summary["Buy"] ?? 0;
+  document.getElementById("cnt-watch").textContent = summary["Watch"] ?? 0;
+  document.getElementById("cnt-avoid").textContent = summary["Avoid"] ?? 0;
+  document.getElementById("cnt-all").textContent = total;
+}
+
+// ─── Stock-Karten ────────────────────────────────────────────────────────────
+function renderStocks(stocks) {
+  const grid = document.getElementById("stocks-grid");
+  const visible = activeFilter === "all"
+    ? stocks
+    : stocks.filter(s => s.signal?.label === activeFilter);
+
+  if (visible.length === 0) {
+    grid.innerHTML = `<div class="empty-state">Keine Aktien für diesen Filter</div>`;
+    return;
+  }
+
+  grid.innerHTML = visible.map(s => createCard(s)).join("");
+}
+
+function createCard(s) {
+  const sig = s.signal || {};
+  const score = sig.total_score ?? 0;
+  const label = sig.label ?? "–";
+  const labelDe = sig.label_de ?? "–";
+  const color = sig.label_color ?? "gray";
+
+  const chgCls = (s.change_pct ?? 0) >= 0 ? "positive" : "negative";
+  const chgStr = s.change_pct !== null && s.change_pct !== undefined
+    ? `<span class="${chgCls}">${fmtPct(s.change_pct)}</span>` : `<span>–</span>`;
+
+  const price = s.price !== null && s.price !== undefined
+    ? fmtPrice(s.price, s.currency) : "–";
+
+  const pe = s.forward_pe ?? s.trailing_pe;
+  const peStr = pe ? pe.toFixed(1) : "–";
+  const growthStr = s.revenue_growth !== null && s.revenue_growth !== undefined
+    ? `<span class="${s.revenue_growth >= 0 ? 'positive' : 'negative'}">${fmtPct(s.revenue_growth * 100)}</span>` : "–";
+  const rsiVal = s.rsi ? s.rsi.toFixed(1) : "–";
+  const rsiCls = s.rsi ? (s.rsi > 70 ? "negative" : s.rsi < 30 ? "warn" : "positive") : "";
+
+  const reasons = (sig.top_reasons || []).map(r => `<li>${r}</li>`).join("");
+  const reasonsHtml = reasons
+    ? `<ul class="card-reasons">${reasons}</ul>` : "";
+
+  const upside = s.upside_to_target;
+  const upsideHtml = upside !== null && upside !== undefined
+    ? `<div class="card-upside ${upside >= 0 ? 'positive' : 'negative'}">Ziel: ${fmtPct(upside)}</div>` : "";
+
+  return `
+  <div class="stock-card signal-${color}" onclick="window.location='/stock/${s.ticker}'">
+    <div class="card-top">
+      <div>
+        <div class="card-ticker">${s.ticker}</div>
+        <div class="card-name">${s.name}</div>
+        <div class="card-sector">${s.sector || ""}</div>
+      </div>
+      <div class="card-badge badge-${color}">${labelDe}</div>
+    </div>
+
+    <div class="card-price-row">
+      <span class="card-price">${price}</span>
+      ${chgStr}
+    </div>
+
+    <div class="score-bar-wrap">
+      <div class="score-bar">
+        <div class="score-fill fill-${color}" style="width:${score}%"></div>
+      </div>
+      <span class="score-val">${score}/100</span>
+    </div>
+
+    ${upsideHtml}
+
+    <div class="card-metrics">
+      <div class="metric">
+        <span class="m-label">KGV</span>
+        <span class="m-val">${peStr}</span>
+      </div>
+      <div class="metric">
+        <span class="m-label">Wachst.</span>
+        <span class="m-val">${growthStr}</span>
+      </div>
+      <div class="metric">
+        <span class="m-label">RSI</span>
+        <span class="m-val ${rsiCls}">${rsiVal}</span>
+      </div>
+      <div class="metric">
+        <span class="m-label">Beta</span>
+        <span class="m-val">${s.beta ? s.beta.toFixed(2) : "–"}</span>
+      </div>
+    </div>
+
+    ${reasonsHtml}
+
+    <div class="card-footer">
+      <span class="card-mcap">${fmtMcap(s.market_cap)}</span>
+      <span class="card-dq ${(s.data_quality ?? 0) < 0.4 ? 'warn' : ''}">
+        Qualität: ${s.data_quality ? Math.round(s.data_quality * 100) + "%" : "–"}
+      </span>
+    </div>
+  </div>`;
+}
+
+// ─── Filter ───────────────────────────────────────────────────────────────────
+function filterSignal(label) {
+  activeFilter = label;
+  renderStocks(allStocks);
+
+  const filterBar = document.getElementById("filter-bar");
+  const filterLabel = document.getElementById("filter-label");
+
+  const labels = {
+    "Strong Buy": "Starker Kaufkandidat",
+    "Buy": "Kaufkandidat",
+    "Watch": "Beobachten",
+    "Avoid": "Meiden",
+    "all": "Alle"
+  };
+
+  if (label === "all") {
+    filterBar.style.display = "none";
+  } else {
+    filterBar.style.display = "flex";
+    filterLabel.textContent = `Filter: ${labels[label] || label}`;
+  }
+}
+
+// ─── Watchlist-Management ─────────────────────────────────────────────────────
+function renderWatchlistEntries(stocks) {
+  const el = document.getElementById("watchlist-entries");
+  if (!stocks.length) { el.innerHTML = ""; return; }
+  el.innerHTML = stocks.map(s => `
+    <div class="wl-entry">
+      <span class="wl-ticker">${s.ticker}</span>
+      <span class="wl-name">${s.name}</span>
+      <button class="btn-remove" onclick="removeTicker('${s.ticker}', event)" title="${s.ticker} entfernen">✕</button>
+    </div>`).join("");
+}
+
+async function addTicker() {
+  const input = document.getElementById("add-ticker-input");
+  const ticker = input.value.trim().toUpperCase();
+  if (!ticker) return;
+  try {
+    const res = await fetch(`/api/watchlist/${ticker}`, { method: "POST" });
+    const data = await res.json();
+    if (data.status === "added") {
+      showToast(`${ticker} zur Watchlist hinzugefügt`, "success");
+      input.value = "";
+      await loadDashboard();
+    } else {
+      showToast(data.message || "Bereits vorhanden", "warn");
+    }
+  } catch (e) {
+    showToast("Fehler: " + e.message, "error");
+  }
+}
+
+async function removeTicker(ticker, event) {
+  event.stopPropagation();
+  if (!confirm(`${ticker} aus der Watchlist entfernen?`)) return;
+  try {
+    await fetch(`/api/watchlist/${ticker}`, { method: "DELETE" });
+    showToast(`${ticker} entfernt`, "info");
+    await loadDashboard();
+  } catch (e) {
+    showToast("Fehler: " + e.message, "error");
+  }
+}
+
+// Enter-Taste für Ticker-Input
+document.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("add-ticker-input").addEventListener("keydown", e => {
+    if (e.key === "Enter") addTicker();
+  });
+  loadDashboard();
+});
+</script>
+{% endblock %}

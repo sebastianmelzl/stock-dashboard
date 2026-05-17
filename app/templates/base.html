@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="de" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}{{ title }}{% endblock %}</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📈</text></svg>" />
+  <script src="https://cdn.plot.ly/plotly-2.32.0.min.js"></script>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+
+<nav class="navbar">
+  <div class="nav-inner">
+    <a href="/" class="nav-brand">
+      <span class="nav-icon">📈</span>
+      <span>Aktien-Dashboard</span>
+    </a>
+    <div class="nav-links">
+      <a href="/" class="nav-link {% if request.url.path == '/' %}active{% endif %}">Übersicht</a>
+      <button id="btn-refresh" class="btn-refresh" onclick="refreshData()" title="Daten aktualisieren">
+        <span id="refresh-icon">⟳</span>
+      </button>
+    </div>
+  </div>
+</nav>
+
+<main class="main-content">
+  {% block content %}{% endblock %}
+</main>
+
+<div id="toast" class="toast hidden"></div>
+
+<script>
+function showToast(msg, type = "info") {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.className = `toast toast-${type}`;
+  setTimeout(() => { t.className = "toast hidden"; }, 3500);
+}
+
+async function refreshData() {
+  const icon = document.getElementById("refresh-icon");
+  icon.classList.add("spinning");
+  try {
+    await fetch("/api/refresh", { method: "POST" });
+    showToast("Cache geleert – Daten werden neu geladen", "success");
+    setTimeout(() => location.reload(), 800);
+  } catch (e) {
+    showToast("Fehler beim Aktualisieren", "error");
+  } finally {
+    icon.classList.remove("spinning");
+  }
+}
+
+function fmt(val, decimals = 2, suffix = "") {
+  if (val === null || val === undefined) return "–";
+  return Number(val).toFixed(decimals) + suffix;
+}
+
+function fmtPct(val) {
+  if (val === null || val === undefined) return "–";
+  const sign = val >= 0 ? "+" : "";
+  return sign + Number(val).toFixed(2) + "%";
+}
+
+function fmtPrice(val, currency = "USD") {
+  if (val === null || val === undefined) return "–";
+  const sym = currency === "EUR" ? "€" : currency === "GBP" ? "£" : "$";
+  return sym + Number(val).toLocaleString("de-DE", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+
+function fmtMcap(val) {
+  if (!val) return "–";
+  if (val >= 1e12) return `$${(val/1e12).toFixed(2)}T`;
+  if (val >= 1e9)  return `$${(val/1e9).toFixed(1)}B`;
+  if (val >= 1e6)  return `$${(val/1e6).toFixed(0)}M`;
+  return `$${val}`;
+}
+
+function changeClass(val) {
+  if (val === null || val === undefined) return "";
+  return val >= 0 ? "positive" : "negative";
+}
+</script>
+
+{% block scripts %}{% endblock %}
+</body>
+</html>

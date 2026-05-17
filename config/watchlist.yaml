@@ -1,0 +1,65 @@
+# Watchlist-Konfiguration
+# Fokus: US-Tech, EV und Halbleiter
+# Ticker anpassen oder ergänzen unter 'tickers'
+
+tickers:
+  # US-Tech Megacaps
+  - ticker: AAPL
+    name: Apple Inc.
+    sector: Technologie
+    region: US
+
+  - ticker: MSFT
+    name: Microsoft Corp.
+    sector: Technologie
+    region: US
+
+  - ticker: GOOGL
+    name: Alphabet Inc.
+    sector: Technologie
+    region: US
+
+  - ticker: META
+    name: Meta Platforms
+    sector: Technologie
+    region: US
+
+  - ticker: AMZN
+    name: Amazon.com Inc.
+    sector: Technologie / E-Commerce
+    region: US
+
+  # Halbleiter
+  - ticker: NVDA
+    name: NVIDIA Corp.
+    sector: Halbleiter
+    region: US
+
+  - ticker: ASML
+    name: ASML Holding
+    sector: Halbleiter
+    region: EU
+
+  - ticker: TSM
+    name: Taiwan Semiconductor
+    sector: Halbleiter
+    region: APAC
+
+  # EV / Mobility
+  - ticker: NIO
+    name: NIO Inc.
+    sector: Elektrofahrzeuge
+    region: CN/US
+
+  - ticker: TSLA
+    name: Tesla Inc.
+    sector: Elektrofahrzeuge
+    region: US
+
+  # Xiaomi – OTC-Ticker (Primär: 1810.HK auf HK-Börse)
+  # yfinance-Ticker: XIACY (OTC) oder 1810.HK
+  - ticker: XIACY
+    name: Xiaomi Corp. (OTC)
+    sector: Technologie / EV
+    region: CN
+    note: "OTC-Listing; Hauptlisting 1810.HK – Datenverfügbarkeit eingeschränkt"

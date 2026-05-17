@@ -1,0 +1,443 @@
+{% extends "base.html" %}
+
+{% block title %}{{ ticker }} – {{ title }}{% endblock %}
+
+{% block content %}
+<div class="container">
+
+  <!-- Zurück-Link -->
+  <div class="back-bar">
+    <a href="/" class="btn-back">← Zurück zur Übersicht</a>
+  </div>
+
+  <!-- Loading State -->
+  <div id="loading-state" class="loading-state">
+    <div class="spinner"></div>
+    <p>Daten für <strong>{{ ticker }}</strong> werden geladen …</p>
+  </div>
+
+  <!-- Hauptinhalt (wird per JS befüllt) -->
+  <div id="stock-content" style="display:none">
+
+    <!-- Header -->
+    <div class="stock-header">
+      <div class="sh-left">
+        <div class="sh-ticker">{{ ticker }}</div>
+        <div class="sh-name" id="sh-name"></div>
+        <div class="sh-meta" id="sh-meta"></div>
+      </div>
+      <div class="sh-right">
+        <div class="sh-price" id="sh-price"></div>
+        <div class="sh-change" id="sh-change"></div>
+        <div id="sh-badge" class="signal-badge-lg"></div>
+      </div>
+    </div>
+
+    <!-- 52W-Range -->
+    <div class="range-bar-section" id="range-section"></div>
+
+    <!-- Tabs -->
+    <div class="tab-bar">
+      <button class="tab-btn active" onclick="showTab('chart')">Chart</button>
+      <button class="tab-btn" onclick="showTab('signal')">Signal</button>
+      <button class="tab-btn" onclick="showTab('fundamental')">Fundamental</button>
+      <button class="tab-btn" onclick="showTab('technical')">Technik</button>
+    </div>
+
+    <!-- ─── Tab: Chart ─────────────────────────────────────────────────── -->
+    <div id="tab-chart" class="tab-content">
+      <div class="chart-controls">
+        <div class="timeframe-btns">
+          <button class="tf-btn" onclick="loadChart('1d','5m')">1T</button>
+          <button class="tf-btn" onclick="loadChart('5d','30m')">1W</button>
+          <button class="tf-btn active" onclick="loadChart('1mo','1h')">1M</button>
+          <button class="tf-btn" onclick="loadChart('3mo','1d')">3M</button>
+          <button class="tf-btn" onclick="loadChart('6mo','1d')">6M</button>
+          <button class="tf-btn" onclick="loadChart('1y','1d')">1J</button>
+          <button class="tf-btn" onclick="loadChart('5y','1wk')">5J</button>
+        </div>
+        <div class="ma-toggles">
+          <label><input type="checkbox" id="toggle-ma20" checked onchange="redrawChart()"> MA20</label>
+          <label><input type="checkbox" id="toggle-ma50" checked onchange="redrawChart()"> MA50</label>
+          <label><input type="checkbox" id="toggle-ma200" checked onchange="redrawChart()"> MA200</label>
+          <label><input type="checkbox" id="toggle-volume" checked onchange="redrawChart()"> Volumen</label>
+        </div>
+      </div>
+      <div id="price-chart" class="price-chart"></div>
+    </div>
+
+    <!-- ─── Tab: Signal ────────────────────────────────────────────────── -->
+    <div id="tab-signal" class="tab-content hidden">
+      <div class="signal-detail-grid">
+        <div class="signal-overall" id="signal-overall"></div>
+        <div class="score-breakdown" id="score-breakdown"></div>
+      </div>
+      <div class="reason-sections" id="reason-sections"></div>
+    </div>
+
+    <!-- ─── Tab: Fundamental ──────────────────────────────────────────── -->
+    <div id="tab-fundamental" class="tab-content hidden">
+      <div class="fundamental-grid" id="fundamental-grid"></div>
+    </div>
+
+    <!-- ─── Tab: Technik ──────────────────────────────────────────────── -->
+    <div id="tab-technical" class="tab-content hidden">
+      <div class="technical-grid" id="technical-grid"></div>
+    </div>
+
+  </div><!-- /stock-content -->
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const TICKER = "{{ ticker }}";
+let stockData = null;
+let chartHistory = [];
+let currentPeriod = "1mo";
+let currentInterval = "1h";
+
+// ─── Laden ───────────────────────────────────────────────────────────────────
+async function loadStock() {
+  try {
+    const res = await fetch(`/api/stock/${TICKER}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    stockData = await res.json();
+
+    document.getElementById("loading-state").style.display = "none";
+    document.getElementById("stock-content").style.display = "block";
+
+    renderHeader(stockData);
+    renderRange(stockData);
+    renderSignalTab(stockData.signal, stockData);
+    renderFundamentalTab(stockData);
+    renderTechnicalTab(stockData);
+    loadChart("1mo", "1h");
+
+  } catch (e) {
+    document.getElementById("loading-state").innerHTML =
+      `<div class="error-state">⚠ Fehler: ${e.message}</div>`;
+  }
+}
+
+// ─── Header ──────────────────────────────────────────────────────────────────
+function renderHeader(d) {
+  document.getElementById("sh-name").textContent = d.name || TICKER;
+  document.getElementById("sh-meta").textContent =
+    [d.sector, d.industry, d.country].filter(Boolean).join(" · ");
+
+  const price = fmtPrice(d.current_price, d.currency);
+  document.getElementById("sh-price").textContent = price;
+
+  const chgEl = document.getElementById("sh-change");
+  if (d.change !== null && d.change_pct !== null) {
+    const cls = d.change_pct >= 0 ? "positive" : "negative";
+    chgEl.innerHTML = `<span class="${cls}">${d.change >= 0 ? "+" : ""}${d.change?.toFixed(2)} (${fmtPct(d.change_pct)})</span>`;
+  }
+
+  const sig = d.signal || {};
+  const badge = document.getElementById("sh-badge");
+  badge.className = `signal-badge-lg badge-${sig.label_color || "gray"}`;
+  badge.textContent = sig.label_de || "–";
+  badge.title = `Score: ${sig.total_score}/100`;
+}
+
+// ─── 52W-Range ───────────────────────────────────────────────────────────────
+function renderRange(d) {
+  const el = document.getElementById("range-section");
+  const low = d.low_52w, high = d.high_52w, price = d.current_price;
+  if (!low || !high || !price) { el.innerHTML = ""; return; }
+
+  const pct = Math.min(100, Math.max(0, (price - low) / (high - low) * 100));
+  el.innerHTML = `
+    <div class="range-bar-wrap">
+      <div class="range-label">52W Tief: ${fmtPrice(low, d.currency)}</div>
+      <div class="range-track">
+        <div class="range-fill" style="width:${pct}%"></div>
+        <div class="range-marker" style="left:${pct}%" title="Aktuell: ${fmtPrice(price, d.currency)}"></div>
+      </div>
+      <div class="range-label">52W Hoch: ${fmtPrice(high, d.currency)}</div>
+    </div>`;
+}
+
+// ─── Chart ───────────────────────────────────────────────────────────────────
+async function loadChart(period, interval) {
+  currentPeriod = period; currentInterval = interval;
+  document.querySelectorAll(".tf-btn").forEach(b => b.classList.remove("active"));
+  event?.target?.classList?.add("active");
+
+  try {
+    const res = await fetch(`/api/stock/${TICKER}/history?period=${period}&interval=${interval}`);
+    const json = await res.json();
+    chartHistory = json.data || [];
+    redrawChart();
+  } catch (e) {
+    document.getElementById("price-chart").innerHTML = `<div class="error-state">Chart nicht verfügbar</div>`;
+  }
+}
+
+function redrawChart() {
+  if (!chartHistory.length) return;
+  const showMa20 = document.getElementById("toggle-ma20")?.checked;
+  const showMa50 = document.getElementById("toggle-ma50")?.checked;
+  const showMa200 = document.getElementById("toggle-ma200")?.checked;
+  const showVol = document.getElementById("toggle-volume")?.checked;
+
+  const dates = chartHistory.map(d => d.date);
+  const closes = chartHistory.map(d => d.close);
+  const highs = chartHistory.map(d => d.high);
+  const lows = chartHistory.map(d => d.low);
+  const opens = chartHistory.map(d => d.open);
+  const vols = chartHistory.map(d => d.volume);
+
+  function movAvg(arr, n) {
+    return arr.map((_, i) => {
+      if (i < n - 1) return null;
+      const slice = arr.slice(i - n + 1, i + 1);
+      return slice.reduce((a, b) => a + b, 0) / n;
+    });
+  }
+
+  const traces = [];
+
+  // Candlestick
+  traces.push({
+    type: "candlestick",
+    x: dates, open: opens, high: highs, low: lows, close: closes,
+    name: TICKER,
+    increasing: { line: { color: "#00d26a" } },
+    decreasing: { line: { color: "#ff4757" } },
+    yaxis: "y",
+  });
+
+  if (showMa20 && closes.length >= 20) {
+    const ma = movAvg(closes, 20);
+    traces.push({ x: dates, y: ma, type: "scatter", mode: "lines", name: "MA20",
+      line: { color: "#ffa502", width: 1.5, dash: "dot" }, yaxis: "y" });
+  }
+  if (showMa50 && closes.length >= 50) {
+    const ma = movAvg(closes, 50);
+    traces.push({ x: dates, y: ma, type: "scatter", mode: "lines", name: "MA50",
+      line: { color: "#4f9cf9", width: 1.5 }, yaxis: "y" });
+  }
+  if (showMa200 && closes.length >= 200) {
+    const ma = movAvg(closes, 200);
+    traces.push({ x: dates, y: ma, type: "scatter", mode: "lines", name: "MA200",
+      line: { color: "#a855f7", width: 2 }, yaxis: "y" });
+  }
+
+  if (showVol) {
+    const volColors = chartHistory.map((d, i) =>
+      i === 0 ? "#4f9cf9" : (d.close >= chartHistory[i-1].close ? "#00d26a66" : "#ff475766")
+    );
+    traces.push({
+      x: dates, y: vols, type: "bar", name: "Volumen",
+      marker: { color: volColors },
+      yaxis: "y2",
+    });
+  }
+
+  const layout = {
+    paper_bgcolor: "#0d1626",
+    plot_bgcolor: "#0d1626",
+    font: { color: "#b0bec5", family: "system-ui, sans-serif", size: 12 },
+    margin: { l: 55, r: 15, t: 20, b: 45 },
+    xaxis: {
+      rangeslider: { visible: false },
+      gridcolor: "#1e2d40",
+      linecolor: "#1e2d40",
+      tickfont: { size: 11 },
+    },
+    yaxis: {
+      domain: showVol ? [0.28, 1] : [0, 1],
+      gridcolor: "#1e2d40",
+      tickfont: { size: 11 },
+      tickprefix: "$",
+    },
+    yaxis2: {
+      domain: [0, 0.22],
+      gridcolor: "#1e2d40",
+      showgrid: false,
+      tickfont: { size: 10 },
+    },
+    legend: { orientation: "h", y: 1.06, font: { size: 11 } },
+    hovermode: "x unified",
+    hoverlabel: { bgcolor: "#1e2d40", bordercolor: "#334155", font: { color: "#e2e8f0" } },
+  };
+
+  Plotly.newPlot("price-chart", traces, layout, {
+    displaylogo: false,
+    responsive: true,
+    modeBarButtonsToRemove: ["lasso2d", "select2d", "toggleSpikelines"],
+  });
+}
+
+// ─── Signal-Tab ──────────────────────────────────────────────────────────────
+function renderSignalTab(sig, d) {
+  if (!sig) return;
+
+  // Gesamtsignal
+  document.getElementById("signal-overall").innerHTML = `
+    <div class="so-badge badge-${sig.label_color}">${sig.label_de}</div>
+    <div class="so-score">${sig.total_score}<span class="so-max">/100</span></div>
+    <div class="so-confidence">Datenqualität: ${Math.round((sig.confidence||0)*100)}%</div>
+    <div class="so-source">Quelle: ${sig.data_source || "yfinance"}</div>
+    ${(sig.top_reasons||[]).map(r => `<div class="so-reason">→ ${r}</div>`).join("")}
+  `;
+
+  // Teil-Scores
+  const cats = [
+    { key: "fundamental_score", label: "Fundamental", max: 25, color: "#4f9cf9" },
+    { key: "valuation_score",   label: "Bewertung",   max: 25, color: "#00d26a" },
+    { key: "technical_score",   label: "Technik",     max: 25, color: "#ffa502" },
+    { key: "risk_score",        label: "Risiko",      max: 25, color: "#a855f7" },
+  ];
+  document.getElementById("score-breakdown").innerHTML = cats.map(c => {
+    const val = sig[c.key] ?? 0;
+    const pct = (val / c.max) * 100;
+    return `<div class="sb-row">
+      <div class="sb-label">${c.label}</div>
+      <div class="sb-bar-wrap">
+        <div class="sb-bar">
+          <div class="sb-fill" style="width:${pct}%;background:${c.color}"></div>
+        </div>
+      </div>
+      <div class="sb-val">${val}/${c.max}</div>
+    </div>`;
+  }).join("");
+
+  // Detail-Listen
+  const sections = [
+    { title: "Fundamental-Details", key: "fundamental_details" },
+    { title: "Bewertungs-Details",  key: "valuation_details" },
+    { title: "Technische Details",  key: "technical_details" },
+    { title: "Risiko-Details",      key: "risk_details" },
+  ];
+  document.getElementById("reason-sections").innerHTML = sections.map(s => {
+    const items = sig[s.key] || [];
+    return `<div class="reason-section">
+      <h4>${s.title}</h4>
+      <ul>${items.map(i => `<li>${i}</li>`).join("")}</ul>
+    </div>`;
+  }).join("");
+}
+
+// ─── Fundamental-Tab ─────────────────────────────────────────────────────────
+function renderFundamentalTab(d) {
+  const groups = [
+    { title: "Bewertung", rows: [
+      ["Trailing KGV", fmt(d.trailing_pe, 1)],
+      ["Forward KGV", fmt(d.forward_pe, 1)],
+      ["PEG-Ratio", fmt(d.peg_ratio, 2)],
+      ["Kurs/Buch", fmt(d.price_to_book, 2)],
+      ["Kurs/Umsatz", fmt(d.price_to_sales, 2)],
+      ["EV/EBITDA", fmt(d.ev_to_ebitda, 1)],
+    ]},
+    { title: "Wachstum", rows: [
+      ["Umsatzwachstum", fmtPct((d.revenue_growth || 0) * 100)],
+      ["Gewinnwachstum", fmtPct((d.earnings_growth || 0) * 100)],
+      ["EPS (Trailing)", fmt(d.eps_trailing, 2, " $")],
+      ["EPS (Forward)", fmt(d.eps_forward, 2, " $")],
+    ]},
+    { title: "Ergebnisse", rows: [
+      ["Umsatz", fmtMcap(d.total_revenue)],
+      ["EBITDA", fmtMcap(d.ebitda)],
+      ["Nettogewinn", fmtMcap(d.net_income)],
+      ["Free Cashflow", fmtMcap(d.free_cashflow)],
+      ["Op. Cashflow", fmtMcap(d.operating_cashflow)],
+    ]},
+    { title: "Margen", rows: [
+      ["Bruttomargen", fmtPct((d.gross_margins||0)*100)],
+      ["Operative Marge", fmtPct((d.operating_margins||0)*100)],
+      ["Nettomarge", fmtPct((d.profit_margins||0)*100)],
+      ["EBITDA-Marge", fmtPct((d.ebitda_margins||0)*100)],
+    ]},
+    { title: "Bilanz", rows: [
+      ["Cash", fmtMcap(d.total_cash)],
+      ["Schulden Gesamt", fmtMcap(d.total_debt)],
+      ["D/E-Ratio", d.debt_to_equity !== null ? d.debt_to_equity?.toFixed(2) : "–"],
+      ["Current Ratio", fmt(d.current_ratio, 2)],
+      ["Quick Ratio", fmt(d.quick_ratio, 2)],
+      ["RoE", fmtPct((d.return_on_equity||0)*100)],
+      ["RoA", fmtPct((d.return_on_assets||0)*100)],
+    ]},
+    { title: "Analysten", rows: [
+      ["Konsens-Rating", d.recommendation_key ? d.recommendation_key.toUpperCase() : "–"],
+      ["Ø-Kursziel", fmtPrice(d.analyst_target_price, d.currency)],
+      ["Upside zum Ziel", d.upside_to_target !== null ? fmtPct(d.upside_to_target) : "–"],
+      ["Anzahl Analysten", d.number_of_analyst_opinions ?? "–"],
+      ["Dividendenrendite", fmtPct((d.dividend_yield||0)*100)],
+    ]},
+  ];
+
+  document.getElementById("fundamental-grid").innerHTML = groups.map(g => `
+    <div class="fund-group">
+      <h4>${g.title}</h4>
+      <table class="kv-table">
+        ${g.rows.map(([k, v]) => `<tr><td class="kv-key">${k}</td><td class="kv-val">${v || "–"}</td></tr>`).join("")}
+      </table>
+    </div>`).join("");
+}
+
+// ─── Technischer Tab ─────────────────────────────────────────────────────────
+function renderTechnicalTab(d) {
+  const price = d.current_price;
+
+  function maRow(label, ma) {
+    if (!ma || !price) return [label, "–"];
+    const diff = ((price - ma) / ma * 100).toFixed(1);
+    const sign = diff >= 0 ? "+" : "";
+    const cls = diff >= 0 ? "positive" : "negative";
+    return [label, `${ma.toFixed(2)} <span class="${cls}">(${sign}${diff}%)</span>`];
+  }
+
+  const rsiHtml = d.rsi ? (() => {
+    const r = d.rsi.toFixed(1);
+    const cls = d.rsi > 70 ? "negative" : d.rsi < 30 ? "warn" : "positive";
+    const txt = d.rsi > 70 ? "Überkauft" : d.rsi < 30 ? "Überverkauft" : "Neutral";
+    return `<span class="${cls}">${r} – ${txt}</span>`;
+  })() : "–";
+
+  const macdHtml = (d.macd !== null && d.macd_signal !== null)
+    ? `MACD: ${d.macd?.toFixed(4)}, Signal: ${d.macd_signal?.toFixed(4)}, Hist: ${d.macd_histogram?.toFixed(4)}`
+    : "–";
+
+  const rows = [
+    ["Aktueller Kurs", fmtPrice(price, d.currency)],
+    ["Vortages-Schluss", fmtPrice(d.previous_close, d.currency)],
+    ["Tagesveränderung", d.change_pct ? fmtPct(d.change_pct) : "–"],
+    ["52W Hoch", fmtPrice(d.high_52w, d.currency)],
+    ["52W Tief", fmtPrice(d.low_52w, d.currency)],
+    ["Vom 52W-Hoch", d.pct_from_52w_high !== null ? fmtPct(d.pct_from_52w_high) : "–"],
+    maRow("MA 20", d.ma20),
+    maRow("MA 50", d.ma50),
+    maRow("MA 200", d.ma200),
+    ["RSI (14)", rsiHtml],
+    ["MACD", macdHtml],
+    ["Volumen", d.volume ? d.volume.toLocaleString("de-DE") : "–"],
+    ["Ø Volumen (30T)", d.avg_volume ? d.avg_volume.toLocaleString("de-DE") : "–"],
+    ["Beta", fmt(d.beta, 2)],
+  ];
+
+  document.getElementById("technical-grid").innerHTML = `
+    <div class="fund-group" style="grid-column:1/-1">
+      <h4>Technische Indikatoren</h4>
+      <table class="kv-table">
+        ${rows.map(([k, v]) => `<tr><td class="kv-key">${k}</td><td class="kv-val">${v}</td></tr>`).join("")}
+      </table>
+    </div>`;
+}
+
+// ─── Tabs ────────────────────────────────────────────────────────────────────
+function showTab(name) {
+  document.querySelectorAll(".tab-content").forEach(el => el.classList.add("hidden"));
+  document.querySelectorAll(".tab-btn").forEach(el => el.classList.remove("active"));
+  document.getElementById(`tab-${name}`).classList.remove("hidden");
+  event.target.classList.add("active");
+  if (name === "chart") redrawChart();
+}
+
+// Start
+document.addEventListener("DOMContentLoaded", loadStock);
+</script>
+{% endblock %}

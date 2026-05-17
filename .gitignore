@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.Python
+.venv/
+venv/
+env/
+
+# Umgebungsvariablen – niemals committen
+.env
+
+# Gecachte Daten und Logs – werden zur Laufzeit neu erzeugt
+data/cache/
+data/signals/
+logs/
+reports/
+
+# macOS
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
+*.swp
